@@ -41,3 +41,41 @@ pidfile ENV.fetch("PIDFILE") { "tmp/pids/server.pid" }
 
 # Allow puma to be restarted by `bin/rails restart` command.
 plugin :tmp_restart
+
+# Sidekiq embutido no processo do Puma.
+#
+# Só existe para hospedagem sem worker separado (free tier do Render, por
+# exemplo). Sem SIDEKIQ_EMBEDDED=true nada muda: o Sidekiq segue em processo
+# separado, como no docker-compose e no fly.toml.
+#
+# As filas vêm de config/sidekiq.yml para não divergirem do worker dedicado —
+# o padrão do modo embedded escuta apenas "default", o que faria os jobs de
+# chat, OCR e insights sumirem sem erro nenhum.
+if ENV["SIDEKIQ_EMBEDDED"] == "true"
+  embedded_sidekiq = nil
+
+  after_booted do
+    require "erb"
+    require "yaml"
+    require "sidekiq/embedded"
+
+    sidekiq_yml = File.expand_path("sidekiq.yml", __dir__)
+    queues =
+      if File.exist?(sidekiq_yml)
+        YAML.safe_load(
+          ERB.new(File.read(sidekiq_yml)).result,
+          permitted_classes: [Symbol],
+          aliases: true
+        )[:queues]
+      end
+
+    embedded_sidekiq = Sidekiq.configure_embed do |config|
+      config.concurrency = Integer(ENV.fetch("SIDEKIQ_CONCURRENCY", "2"))
+      config.queues = queues if queues
+    end
+
+    embedded_sidekiq.run
+  end
+
+  after_stopped { embedded_sidekiq&.stop }
+end

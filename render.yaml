@@ -1,0 +1,78 @@
+# Blueprint do Render — plano free, sem cartão.
+#
+# Um único serviço web roda Puma + Sidekiq embutido (SIDEKIQ_EMBEDDED=true),
+# porque background worker no Render não tem opção gratuita.
+#
+# Postgres e Redis NÃO ficam aqui: o Postgres free do Render expira em 30 dias.
+# Use Neon (Postgres) e Redis Cloud (Redis) e cole as URLs nas variáveis
+# marcadas com sync: false.
+#
+# Detalhes e armadilhas: docs/DEPLOY-RENDER.md
+
+services:
+  - type: web
+    name: findu-api
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+
+    # O plano free não tem preDeployCommand, então a migration roda no start.
+    dockerCommand: >-
+      bash -c "bundle exec rails db:migrate &&
+      bundle exec rails server -b 0.0.0.0 -p 8080"
+
+    envVars:
+      - key: RAILS_ENV
+        value: production
+      - key: RAILS_LOG_TO_STDOUT
+        value: "true"
+      - key: RAILS_SERVE_STATIC_FILES
+        value: "true"
+      - key: PORT
+        value: "8080"
+
+      # Sidekiq dentro do Puma. Sem isto, nenhum job e nenhum cron roda.
+      - key: SIDEKIQ_EMBEDDED
+        value: "true"
+
+      # Dimensionado para os 512 MB do plano free.
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: RAILS_MAX_THREADS
+        value: "2"
+      - key: SIDEKIQ_CONCURRENCY
+        value: "2"
+      - key: DB_POOL
+        value: "5"
+
+      # Origem do front. Sem isto o preflight do /login é bloqueado em produção
+      # e o sintoma é "não consigo logar", mesmo com a API saudável.
+      - key: FRONTEND_ORIGIN
+        value: https://findu-front-end.vercel.app
+
+      # Preencher no painel do Render (nunca commitar).
+      - key: RAILS_MASTER_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+
+      # Por feature — a app sobe sem elas, só a feature correspondente quebra.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FCM_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: STORAGE_SERVICE
+        value: supabase
+      - key: SUPABASE_PROJECT_REF
+        sync: false
+      - key: SUPABASE_S3_ACCESS_KEY_ID
+        sync: false
+      - key: SUPABASE_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        sync: false
